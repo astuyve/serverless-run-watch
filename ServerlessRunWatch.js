@@ -23,6 +23,7 @@ class ServerlessRunWatch {
 
     this.slsRegex = /serverless.(yml|yaml|json|ts)$/;
     this.spawnSlsOptions = []
+    this.isDeploying = false;
 
     this.hooks = {
       "run-watch:start": this.start.bind(this),
@@ -124,13 +125,19 @@ class ServerlessRunWatch {
   }
 
   async processEvent(event) {
-    // Serverless won't reload itself
-    // so if the file changes, we have to shell-out
-    // to a new serverless instance
-    if (this.serverlessFileChanged(event)) {
-      this.spawnServerless();
-    } else {
-      await this.serverless.pluginManager.spawn("deploy:function");
+    if (this.isDeploying) return;
+    this.isDeploying = true;
+    try {
+      // Serverless won't reload itself
+      // so if the file changes, we have to shell-out
+      // to a new serverless instance
+      if (this.serverlessFileChanged(event)) {
+        this.spawnServerless();
+      } else {
+        await this.serverless.pluginManager.spawn("deploy:function");
+      }
+    } finally {
+      this.isDeploying = false;
     }
     await this.setCli();
   }
