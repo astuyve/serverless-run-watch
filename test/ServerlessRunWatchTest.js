@@ -154,6 +154,61 @@ describe('ServerlessRunWatch', () => {
       sinon.assert.calledWith(pluginManagerSpawn, 'deploy:function')
     })
 
+    it('does not deploy concurrently while a deploy is in flight', async () => {
+      const runWatch = new ServerlessRunWatch(slsStub, { function: 'hello', 'disable-logs': true })
+      sinon.stub(runWatch, 'delay').resolves()
+      await runWatch.init()
+
+      let releaseDeploy
+      slsStub.pluginManager.spawn = sinon.stub().resolves()
+      slsStub.pluginManager.spawn.onFirstCall().returns(new Promise((res) => { releaseDeploy = res }))
+
+      const firstEvent = runWatch.processEvent('./test/myFunction.js')
+      await runWatch.processEvent('./test/myOtherFunction.js')
+      sinon.assert.calledOnce(slsStub.pluginManager.spawn)
+
+      releaseDeploy()
+      await firstEvent
+      // the change seen mid-deploy is redeployed once the first deploy finishes
+      sinon.assert.calledTwice(slsStub.pluginManager.spawn)
+    })
+
+    it('coalesces changes seen during a deploy into a single redeploy', async () => {
+      const runWatch = new ServerlessRunWatch(slsStub, { function: 'hello', 'disable-logs': true })
+      sinon.stub(runWatch, 'delay').resolves()
+      await runWatch.init()
+
+      let releaseDeploy
+      slsStub.pluginManager.spawn = sinon.stub().resolves()
+      slsStub.pluginManager.spawn.onFirstCall().returns(new Promise((res) => { releaseDeploy = res }))
+
+      const firstEvent = runWatch.processEvent('./test/myFunction.js')
+      await runWatch.processEvent('./test/myOtherFunction.js')
+      await runWatch.processEvent('./test/aThirdFunction.js')
+
+      releaseDeploy()
+      await firstEvent
+      sinon.assert.calledTwice(slsStub.pluginManager.spawn)
+    })
+
+    it('deploys again after an in-flight deploy fails', async () => {
+      const runWatch = new ServerlessRunWatch(slsStub, { function: 'hello', 'disable-logs': true })
+      sinon.stub(runWatch, 'delay').resolves()
+      await runWatch.init()
+
+      slsStub.pluginManager.spawn = sinon.stub().rejects(new Error('boom'))
+      try {
+        await runWatch.processEvent('./test/myFunction.js')
+      } catch (e) {
+        expect(e.message).to.equal('boom')
+      }
+      expect(runWatch.isDeploying).to.be.false
+
+      slsStub.pluginManager.spawn = sinon.spy()
+      await runWatch.processEvent('./test/myFunction.js')
+      sinon.assert.calledWith(slsStub.pluginManager.spawn, 'deploy:function')
+    })
+
     it('optionally skips tailing logs', async () => {
       const runWatch = new ServerlessRunWatch(slsStub, { function: 'hello', 'disable-logs': true })
       const tailLogsSpy = sinon.spy(runWatch, 'tailLogs')

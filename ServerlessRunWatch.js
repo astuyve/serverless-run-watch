@@ -24,6 +24,7 @@ class ServerlessRunWatch {
     this.slsRegex = /serverless.(yml|yaml|json|ts)$/;
     this.spawnSlsOptions = []
     this.isDeploying = false;
+    this.pendingEvent = null;
 
     this.hooks = {
       "run-watch:start": this.start.bind(this),
@@ -125,19 +126,29 @@ class ServerlessRunWatch {
   }
 
   async processEvent(event) {
+    // Concurrent deploys race over the .serverless directory, which serverless
+    // deletes and recreates while packaging. Queue the latest change instead
+    // and redeploy once the in-flight deploy finishes.
+    this.pendingEvent = event;
     if (this.isDeploying) return;
+
     this.isDeploying = true;
     try {
-      // Serverless won't reload itself
-      // so if the file changes, we have to shell-out
-      // to a new serverless instance
-      if (this.serverlessFileChanged(event)) {
-        this.spawnServerless();
-      } else {
-        await this.serverless.pluginManager.spawn("deploy:function");
+      while (this.pendingEvent !== null) {
+        const pendingEvent = this.pendingEvent;
+        this.pendingEvent = null;
+        // Serverless won't reload itself
+        // so if the file changes, we have to shell-out
+        // to a new serverless instance
+        if (this.serverlessFileChanged(pendingEvent)) {
+          this.spawnServerless();
+        } else {
+          await this.serverless.pluginManager.spawn("deploy:function");
+        }
       }
     } finally {
       this.isDeploying = false;
+      this.pendingEvent = null;
     }
     await this.setCli();
   }
